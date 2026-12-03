@@ -324,14 +324,12 @@ fn new_tab(notebook: &Notebook) {
     apply_opacity(&term, &cfg);
 
     let label = Label::new(Some("shell"));
-    label.set_ellipsize(gtk4::pango::EllipsizeMode::End);
-    label.set_max_width_chars(24);
     let page = notebook.append_page(&term, Some(&label));
     notebook.set_tab_reorderable(&term, true);
     notebook.set_tab_detachable(&term, true);
     notebook.set_current_page(Some(page));
 
-    spawn_shell(&term, &cfg);
+    let pid = spawn_shell(&term, &cfg);
     // The tab may have moved to another window, so look up its current notebook on exit.
     term.connect_child_exited(move |t, _| {
         let Some(nb) = gtk4::prelude::WidgetExt::ancestor(t, Notebook::static_type())
@@ -350,13 +348,90 @@ fn new_tab(notebook: &Notebook) {
             }
         }
     });
-    term.connect_window_title_changed(move |t| {
-        let title = t.window_title().map(|s| s.to_string()).unwrap_or_default();
-        label.set_text(if title.is_empty() { "shell" } else { &title });
+    // Name priority: manual rename > terminal title > working directory > "shell".
+    let custom: Rc<RefCell<Option<String>>> = Rc::new(RefCell::new(None));
+    let refresh = {
+        let (label, custom, pid) = (label.clone(), custom.clone(), pid.clone());
+        move |t: &Terminal| {
+            let name = custom.borrow().clone().filter(|n| !n.is_empty()).or_else(|| {
+                t.window_title()
+                    .map(|s| s.to_string())
+                    .filter(|s| !s.is_empty())
+            }).or_else(|| {
+                let cwd = std::fs::read_link(format!("/proc/{}/cwd", pid.get())).ok()?;
+                let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
+                if home.as_deref() == Some(cwd.as_path()) {
+                    return Some("~".to_string());
+                }
+                Some(cwd.file_name()?.to_string_lossy().into_owned())
+            });
+            let name = name.as_deref().unwrap_or("shell");
+            // Truncate by hand: an ellipsizing label gets squeezed to its minimum width in tabs.
+            let shown: String = if name.chars().count() > 24 {
+                name.chars().take(23).chain(['…']).collect()
+            } else {
+                name.to_string()
+            };
+            if label.text() == shown {
+                return;
+            }
+            label.set_text(&shown);
+            if let Some(nb) = gtk4::prelude::WidgetExt::ancestor(&label, Notebook::static_type()) {
+                nb.queue_resize();
+            }
+        }
+    };
+    {
+        let r1 = refresh.clone();
+        term.connect_window_title_changed(move |t| r1(t));
+        let r2 = refresh.clone();
+        term.connect_current_directory_uri_notify(move |t| r2(t));
+        // Shells without OSC 7 / title integration: poll the shell's cwd.
+        let weak = term.downgrade();
+        let refresh = refresh.clone();
+        glib::timeout_add_seconds_local(1, move || match weak.upgrade() {
+            Some(t) => {
+                refresh(&t);
+                glib::ControlFlow::Continue
+            }
+            None => glib::ControlFlow::Break,
+        });
+    }
+
+    // Double-click the tab label to rename; an empty name restores auto-naming.
+    let click = gtk4::GestureClick::new();
+    click.connect_pressed({
+        let (label, custom, term) = (label.clone(), custom.clone(), term.clone());
+        move |g, n, _, _| {
+            if n != 2 {
+                return;
+            }
+            g.set_state(gtk4::EventSequenceState::Claimed);
+            let pop = gtk4::Popover::new();
+            let entry = gtk4::Entry::new();
+            entry.set_text(&label.text());
+            pop.set_child(Some(&entry));
+            pop.set_parent(&label);
+            let (custom, term, pop2) = (custom.clone(), term.clone(), pop.clone());
+            let refresh = refresh.clone();
+            entry.connect_activate(move |e| {
+                let text = e.text().trim().to_string();
+                *custom.borrow_mut() = if text.is_empty() { None } else { Some(text) };
+                refresh(&term);
+                pop2.popdown();
+                term.grab_focus();
+            });
+            pop.connect_closed(|p| p.unparent());
+            pop.popup();
+            entry.grab_focus();
+        }
     });
+    label.add_controller(click);
 }
 
-fn spawn_shell(term: &Terminal, cfg: &Config) {
+fn spawn_shell(term: &Terminal, cfg: &Config) -> Rc<Cell<i32>> {
+    let pid = Rc::new(Cell::new(0));
+    let pid_out = pid.clone();
     let shell = if cfg.shell.is_empty() {
         std::env::var("SHELL").unwrap_or_else(|_| "/bin/sh".into())
     } else {
@@ -372,12 +447,12 @@ fn spawn_shell(term: &Terminal, cfg: &Config) {
         || {},
         -1,
         gio::Cancellable::NONE,
-        |res| {
-            if let Err(e) = res {
-                eprintln!("annwn: failed to spawn shell: {e}");
-            }
+        move |res| match res {
+            Ok(p) => pid.set(p.0),
+            Err(e) => eprintln!("annwn: failed to spawn shell: {e}"),
         },
     );
+    pid_out
 }
 
 /// Monitors ordered left-to-right, then top-to-bottom.
