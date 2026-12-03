@@ -15,6 +15,9 @@ pub struct Config {
     pub scrollback: u32,
     /// Background opacity from 0.0 (transparent) to 1.0 (opaque); text stays opaque.
     pub opacity: f64,
+    /// Size in pixels of standalone/detached windows.
+    pub window_width: u32,
+    pub window_height: u32,
 }
 
 impl Default for Config {
@@ -26,6 +29,8 @@ impl Default for Config {
             font: String::new(),
             scrollback: 10000,
             opacity: 1.0,
+            window_width: 1000,
+            window_height: 600,
         }
     }
 }
@@ -44,6 +49,8 @@ impl Config {
         let mut c: Config = serde_yaml::from_str(text)?;
         c.height_percent = c.height_percent.clamp(5, 100);
         c.width_percent = c.width_percent.clamp(5, 100);
+        c.window_width = c.window_width.max(200);
+        c.window_height = c.window_height.max(100);
         c.opacity = if c.opacity.is_finite() { c.opacity.clamp(0.0, 1.0) } else { 1.0 };
         Ok(c)
     }
@@ -80,6 +87,7 @@ mod tests {
         assert_eq!(c.height_percent, 55);
         assert_eq!(c.width_percent, 100);
         assert_eq!(c.scrollback, 10000);
+        assert_eq!((c.window_width, c.window_height), (1000, 600));
     }
 
     #[test]

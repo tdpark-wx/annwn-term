@@ -14,6 +14,10 @@ const APP_ID: &str = "org.annwn.Terminal";
 thread_local! {
     // Monitor index (left-to-right order) chosen via `next-monitor`; None = first monitor.
     static PINNED_MONITOR: Cell<Option<usize>> = const { Cell::new(None) };
+    // True when the main window acts as a normal window instead of a dropdown.
+    static STANDALONE: Cell<bool> = const { Cell::new(false) };
+    // Set on a mode switch so the next standalone show applies the configured size/position.
+    static RELAYOUT: Cell<bool> = const { Cell::new(false) };
 }
 
 type WindowSlot = Rc<RefCell<Option<ApplicationWindow>>>;
@@ -31,6 +35,8 @@ fn main() -> glib::ExitCode {
     let show = gio::SimpleAction::new("show", None);
     let hide = gio::SimpleAction::new("hide", None);
     let next_monitor = gio::SimpleAction::new("next-monitor", None);
+    let toggle_mode = gio::SimpleAction::new("toggle-mode", None);
+    app.add_action(&toggle_mode);
     app.add_action(&next_monitor);
     app.add_action(&toggle);
     app.add_action(&show);
@@ -57,7 +63,21 @@ fn main() -> glib::ExitCode {
     }
     {
         let (app, slot) = (app.clone(), slot.clone());
+        toggle_mode.connect_activate(move |_, _| {
+            let win = get_window(&app, &slot);
+            // Unmap first so window hints (decorations, always-on-top) are re-applied on map.
+            win.set_visible(false);
+            STANDALONE.with(|m| m.set(!m.get()));
+            RELAYOUT.with(|r| r.set(true));
+            show_window(&win);
+        });
+    }
+    {
+        let (app, slot) = (app.clone(), slot.clone());
         next_monitor.connect_activate(move |_, _| {
+            if STANDALONE.with(|m| m.get()) {
+                return;
+            }
             let n = sorted_monitors().len();
             if n > 0 {
                 let cur = PINNED_MONITOR.with(|p| p.get()).unwrap_or(0);
@@ -86,7 +106,10 @@ fn main() -> glib::ExitCode {
 fn install_css() {
     let provider = gtk4::CssProvider::new();
     provider.load_from_data(
-        "window.annwn, window.annwn * { background: transparent; box-shadow: none; border: none; outline: none; }",
+        "window.annwn, window.annwn notebook, window.annwn notebook * \
+            { background: transparent; box-shadow: none; border: none; outline: none; }
+         window.annwn tab { padding: 3px 12px; color: rgba(255,255,255,0.6); }
+         window.annwn tab:checked { background: rgba(255,255,255,0.14); color: #fff; }",
     );
     if let Some(display) = gdk::Display::default() {
         gtk4::style_context_add_provider_for_display(
@@ -110,26 +133,13 @@ fn get_window(app: &Application, slot: &WindowSlot) -> ApplicationWindow {
     w
 }
 
-fn build_window(app: &Application) -> ApplicationWindow {
+fn make_notebook(app: &Application, tab_pos: gtk4::PositionType) -> Notebook {
     let notebook = Notebook::new();
+    notebook.set_tab_pos(tab_pos);
     notebook.set_scrollable(true);
-    notebook.set_show_tabs(false);
-
-    let window = ApplicationWindow::builder()
-        .application(app)
-        .title("annwn")
-        .decorated(false)
-        .child(&notebook)
-        .build();
-    window.set_hide_on_close(true);
-    window.add_css_class("annwn");
-
-    {
-        // Tab bar is only useful with more than one tab.
-        let update = |nb: &Notebook, _: &gtk4::Widget, _: u32| nb.set_show_tabs(nb.n_pages() > 1);
-        notebook.connect_page_added(update);
-        notebook.connect_page_removed(update);
-    }
+    // Always visible so tabs can be dragged out and back in.
+    notebook.set_show_tabs(true);
+    notebook.set_group_name(Some("annwn"));
 
     // Keep keyboard focus on the visible terminal after any tab change.
     notebook.connect_switch_page(|_, page, _| {
@@ -139,13 +149,138 @@ fn build_window(app: &Application) -> ApplicationWindow {
         });
     });
 
+    notebook.connect_page_removed(|nb, _, _| {
+        if nb.n_pages() == 0 {
+            let nb = nb.clone();
+            glib::idle_add_local_once(move || on_notebook_empty(&nb));
+        }
+    });
+
+    let app = app.clone();
+    notebook.connect_create_window(move |src, page| {
+        // GTK 4.14 never resets the source notebook's drag state when a tab is dropped on
+        // empty space, which stops its current tab from being drawn. Swap in a fresh notebook.
+        let src = src.clone();
+        let app2 = app.clone();
+        glib::idle_add_local_once(move || refresh_notebook(&app2, &src));
+        detach_to_window(&app, page)
+    });
+    notebook
+}
+
+/// Replaces `old` in its window with a fresh notebook holding the same tabs.
+fn refresh_notebook(app: &Application, old: &Notebook) {
+    let Some(window) = old.root().and_downcast::<ApplicationWindow>() else {
+        return;
+    };
+    let fresh = make_notebook(app, old.tab_pos());
+    let current = old.current_page();
+    while old.n_pages() > 0 {
+        let Some(child) = old.nth_page(Some(0)) else { break };
+        let label = old.tab_label(&child);
+        old.remove_page(Some(0));
+        fresh.append_page(&child, label.as_ref());
+        fresh.set_tab_reorderable(&child, true);
+        fresh.set_tab_detachable(&child, true);
+    }
+    window.set_child(Some(&fresh));
+    if let Some(i) = current.filter(|i| *i < fresh.n_pages()) {
+        fresh.set_current_page(Some(i));
+    }
+    if fresh.n_pages() == 0 {
+        on_notebook_empty(&fresh);
+    }
+    focus_terminal(&window);
+}
+
+fn is_main(window: &ApplicationWindow) -> bool {
+    window.has_css_class("annwn-main")
+}
+
+/// The main window always keeps a tab; detached windows go away with their last tab.
+fn on_notebook_empty(nb: &Notebook) {
+    if nb.n_pages() != 0 {
+        return;
+    }
+    let Some(window) = nb.root().and_downcast::<ApplicationWindow>() else {
+        return;
+    };
+    if is_main(&window) {
+        new_tab(nb);
+    } else {
+        window.close();
+    }
+}
+
+fn xid_of(window: &ApplicationWindow) -> Option<u32> {
+    window
+        .surface()
+        .and_then(|s| s.downcast::<X11Surface>().ok())
+        .map(|s| s.xid() as u32)
+}
+
+/// Called when a tab is dropped outside any tab bar: put it in a new free-standing window.
+fn detach_to_window(app: &Application, _page: &gtk4::Widget) -> Option<Notebook> {
+    let cfg = Config::load();
+    let notebook = make_notebook(app, gtk4::PositionType::Top);
+    let window = ApplicationWindow::builder()
+        .application(app)
+        .title("annwn")
+        .default_width(cfg.window_width as i32)
+        .default_height(cfg.window_height as i32)
+        .child(&notebook)
+        .build();
+    window.add_css_class("annwn");
+    attach_shortcuts(&window);
+
+    WidgetExt::realize(&window);
+    let pos = x11::pointer().map(|(x, y)| (x - 80, y - 20));
+    let xid = xid_of(&window);
+    if let (Some(xid), Some(pos)) = (xid, pos) {
+        let _ = x11::configure(xid, Some(pos), None);
+        window.present();
+        // Window managers may apply their own placement on map; reassert afterwards.
+        glib::timeout_add_local_once(std::time::Duration::from_millis(50), move || {
+            let _ = x11::configure(xid, Some(pos), None);
+        });
+    } else {
+        window.present();
+    }
+    Some(notebook)
+}
+
+fn build_window(app: &Application) -> ApplicationWindow {
+    // Tabs sit at the bottom of the dropdown, away from the screen edge it hangs from.
+    let notebook = make_notebook(app, gtk4::PositionType::Bottom);
+    let window = ApplicationWindow::builder()
+        .application(app)
+        .title("annwn")
+        .decorated(false)
+        .child(&notebook)
+        .build();
+    window.set_hide_on_close(true);
+    window.add_css_class("annwn");
+    window.add_css_class("annwn-main");
+    attach_shortcuts(&window);
+    new_tab(&notebook);
+    window
+}
+
+fn attach_shortcuts(window: &ApplicationWindow) {
     let controller = gtk4::ShortcutController::new();
     controller.set_scope(gtk4::ShortcutScope::Local);
     controller.set_propagation_phase(gtk4::PropagationPhase::Capture);
-    let add = |trigger: &str, f: Box<dyn Fn(&Notebook, &ApplicationWindow) + 'static>| {
-        let (nb, win) = (notebook.clone(), window.clone());
+    let add = |trigger: &str, f: Box<dyn Fn(&Notebook) + 'static>| {
+        // The window's notebook can be swapped out, so resolve it on each key press.
+        let win = window.downgrade();
         let action = gtk4::CallbackAction::new(move |_, _| {
-            f(&nb, &win);
+            if let Some(nb) = win
+                .upgrade()
+                .and_then(|w| w.child())
+                .and_downcast::<Notebook>()
+            {
+                f(&nb);
+            }
             glib::Propagation::Stop
         });
         controller.add_shortcut(gtk4::Shortcut::new(
@@ -153,10 +288,10 @@ fn build_window(app: &Application) -> ApplicationWindow {
             Some(action),
         ));
     };
-    add("<Control><Shift>t", Box::new(|nb, win| new_tab(nb, win)));
+    add("<Control><Shift>t", Box::new(new_tab));
     add(
         "<Control>Page_Down",
-        Box::new(|nb, _| {
+        Box::new(|nb| {
             let n = nb.n_pages();
             if n > 0 {
                 nb.set_current_page(Some((nb.current_page().unwrap_or(0) + 1) % n));
@@ -165,7 +300,7 @@ fn build_window(app: &Application) -> ApplicationWindow {
     );
     add(
         "<Control>Page_Up",
-        Box::new(|nb, _| {
+        Box::new(|nb| {
             let n = nb.n_pages();
             if n > 0 {
                 nb.set_current_page(Some((nb.current_page().unwrap_or(0) + n - 1) % n));
@@ -173,12 +308,9 @@ fn build_window(app: &Application) -> ApplicationWindow {
         }),
     );
     window.add_controller(controller);
-
-    new_tab(&notebook, &window);
-    window
 }
 
-fn new_tab(notebook: &Notebook, window: &ApplicationWindow) {
+fn new_tab(notebook: &Notebook) {
     let cfg = Config::load();
     let term = Terminal::new();
     term.set_scrollback_lines(cfg.scrollback as i64);
@@ -195,21 +327,28 @@ fn new_tab(notebook: &Notebook, window: &ApplicationWindow) {
     label.set_max_width_chars(24);
     let page = notebook.append_page(&term, Some(&label));
     notebook.set_tab_reorderable(&term, true);
+    notebook.set_tab_detachable(&term, true);
     notebook.set_current_page(Some(page));
 
     spawn_shell(&term, &cfg);
-    {
-        let (notebook, window) = (notebook.clone(), window.clone());
-        term.connect_child_exited(move |t, _| {
-            if let Some(i) = notebook.page_num(t) {
-                notebook.remove_page(Some(i));
+    // The tab may have moved to another window, so look up its current notebook on exit.
+    term.connect_child_exited(move |t, _| {
+        let Some(nb) = gtk4::prelude::WidgetExt::ancestor(t, Notebook::static_type())
+            .and_downcast::<Notebook>()
+        else {
+            return;
+        };
+        if let Some(i) = nb.page_num(t) {
+            nb.remove_page(Some(i));
+        }
+        if nb.n_pages() == 0 {
+            if let Some(win) = nb.root().and_downcast::<ApplicationWindow>() {
+                if is_main(&win) {
+                    win.set_visible(false);
+                }
             }
-            if notebook.n_pages() == 0 {
-                window.set_visible(false);
-                new_tab(&notebook, &window);
-            }
-        });
-    }
+        }
+    });
     term.connect_window_title_changed(move |t| {
         let title = t.window_title().map(|s| s.to_string()).unwrap_or_default();
         label.set_text(if title.is_empty() { "shell" } else { &title });
@@ -257,7 +396,7 @@ fn sorted_monitors() -> Vec<gdk::Monitor> {
 }
 
 fn show_window(window: &ApplicationWindow) {
-    // Re-read geometry settings on every show so config edits apply without restart.
+    // Re-read settings on every show so config edits apply without restart.
     let cfg = Config::load();
     if let Some(nb) = window.child().and_then(|c| c.downcast::<Notebook>().ok()) {
         for i in 0..nb.n_pages() {
@@ -272,7 +411,6 @@ fn show_window(window: &ApplicationWindow) {
         .with(|p| p.get())
         .and_then(|i| monitors.get(i))
         .or_else(|| monitors.first());
-
     let (mx, my, mw, mh, scale) = match monitor {
         Some(m) => {
             let g = m.geometry();
@@ -280,41 +418,75 @@ fn show_window(window: &ApplicationWindow) {
         }
         None => (0, 0, 1920, 1080, 1),
     };
+
+    if STANDALONE.with(|m| m.get()) {
+        show_standalone(window, &cfg, (mx, my, mw, mh, scale));
+    } else {
+        show_dropdown(window, &cfg, (mx, my, mw, mh, scale));
+    }
+    focus_terminal(window);
+}
+
+fn show_standalone(window: &ApplicationWindow, cfg: &Config, mon: (i32, i32, i32, i32, i32)) {
+    let (mx, my, mw, mh, scale) = mon;
+    let relayout = RELAYOUT.with(|r| r.replace(false));
+    window.set_decorated(true);
+    window.set_resizable(true);
+    window.set_size_request(-1, -1);
+    let (w, h) = (cfg.window_width as i32, cfg.window_height as i32);
+    if relayout {
+        window.set_default_size(w, h);
+    }
+    WidgetExt::realize(window);
+    let xid = xid_of(window);
+    if let Some(xid) = xid {
+        let _ = x11::clear_state(xid);
+    }
+    window.present();
+    if let (true, Some(xid)) = (relayout, xid) {
+        let pos = (mx + (mw - w) / 2, my + (mh - h) / 2);
+        let apply = move || {
+            let _ = x11::configure(
+                xid,
+                Some((pos.0 * scale, pos.1 * scale)),
+                Some(((w * scale) as u32, (h * scale) as u32)),
+            );
+        };
+        apply();
+        glib::timeout_add_local_once(std::time::Duration::from_millis(50), apply);
+    }
+}
+
+fn show_dropdown(window: &ApplicationWindow, cfg: &Config, mon: (i32, i32, i32, i32, i32)) {
+    let (mx, my, mw, mh, scale) = mon;
     let w = (mw * cfg.width_percent as i32 / 100).max(100);
     let h = (mh * cfg.height_percent as i32 / 100).max(50);
     let x = mx + (mw - w) / 2;
 
+    window.set_decorated(false);
     window.set_default_size(w, h);
     window.set_resizable(false);
     window.set_size_request(w, h);
     WidgetExt::realize(window);
 
-    let xid = window
-        .surface()
-        .and_then(|s| s.downcast::<X11Surface>().ok())
-        .map(|s| s.xid() as u32);
-    if let Some(xid) = xid {
+    if let Some(xid) = xid_of(window) {
         if let Err(e) = x11::set_state(xid) {
             eprintln!("annwn: x11 state: {e}");
         }
         let place = move || {
             // GDK reports logical units; X11 wants physical pixels.
-            let _ = x11::place(
+            let _ = x11::configure(
                 xid,
-                x * scale,
-                my * scale,
-                (w * scale) as u32,
-                (h * scale) as u32,
+                Some((x * scale, my * scale)),
+                Some(((w * scale) as u32, (h * scale) as u32)),
             );
         };
         place();
         window.present();
-        focus_terminal(window);
         // Window managers may apply their own placement on map; reassert afterwards.
         glib::timeout_add_local_once(std::time::Duration::from_millis(50), place);
     } else {
         window.present();
-        focus_terminal(window);
     }
 }
 

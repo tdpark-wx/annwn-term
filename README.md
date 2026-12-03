@@ -28,7 +28,15 @@ To start at login, add `annwn` to `~/.config/autostart/`.
 - `Ctrl+Shift+T`: new tab
 - `Ctrl+PgUp` / `Ctrl+PgDn`: previous / next tab (wraps around)
 
-The tab bar appears once there is more than one tab. A tab closes when its shell exits; closing the last one hides the window and opens a fresh tab.
+The tab bar is always visible (at the bottom in the dropdown, at the top in free windows). A tab closes when its shell exits; closing the last one in the dropdown hides it and opens a fresh tab.
+
+### Detaching
+
+Drag a tab off the tab bar to turn it into a free-standing window (shell and scrollback survive). Drag a tab onto any annwn tab bar to re-attach it. A free window closes when its last tab leaves or exits.
+
+### Standalone mode
+
+`annwn-mode` (same D-Bus mechanism as `annwn-toggle`) turns the whole dropdown into a normal decorated, resizable, centered window, and back. `annwn-toggle` still shows/hides it; `annwn-next-monitor` does nothing in this mode.
 
 ## Config
 
@@ -40,3 +48,5 @@ The tab bar appears once there is more than one tab. A tab closes when its shell
     font: ''             # e.g. "Monospace 12"
     scrollback: 10000
     opacity: 1.0         # background only, 0.0-1.0; needs a compositor (GNOME has one)
+    window_width: 1000   # size of free / standalone windows
+    window_height: 600
