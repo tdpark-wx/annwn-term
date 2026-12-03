@@ -108,8 +108,9 @@ fn install_css() {
     provider.load_from_data(
         "window.annwn, window.annwn notebook, window.annwn notebook * \
             { background: transparent; box-shadow: none; border: none; outline: none; }
-         window.annwn tab { padding: 3px 12px; color: rgba(255,255,255,0.6); }
-         window.annwn tab:checked { background: rgba(255,255,255,0.14); color: #fff; }",
+         window.annwn notebook > header { background: #11121c; }
+         window.annwn tab { padding: 3px 12px; color: #9aa0b4; background: #11121c; }
+         window.annwn tab:checked { background: #2c2f45; color: #fff; }",
     );
     if let Some(display) = gdk::Display::default() {
         gtk4::style_context_add_provider_for_display(
