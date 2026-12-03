@@ -1,0 +1,12 @@
+[package]
+name = "annwn"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+gdk4-x11 = "0.9"
+gtk4 = "0.9"
+serde = { version = "1.0.229", features = ["derive"] }
+serde_yaml = "0.9.34"
+vte4 = "0.8"
+x11rb = "0.14.0"
