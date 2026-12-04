@@ -50,3 +50,4 @@ Drag a tab off the tab bar to turn it into a free-standing window (shell and scr
     opacity: 1.0         # background only, 0.0-1.0; needs a compositor (GNOME has one)
     window_width: 1000   # size of free / standalone windows
     window_height: 600
+    copy_paste: standard # standard | smart | swap

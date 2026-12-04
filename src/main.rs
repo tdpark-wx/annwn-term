@@ -329,6 +329,7 @@ fn new_tab(notebook: &Notebook) {
     notebook.set_tab_detachable(&term, true);
     notebook.set_current_page(Some(page));
 
+    install_copy_paste(&term, &cfg.copy_paste);
     let pid = spawn_shell(&term, &cfg);
     // The tab may have moved to another window, so look up its current notebook on exit.
     term.connect_child_exited(move |t, _| {
@@ -427,6 +428,58 @@ fn new_tab(notebook: &Notebook) {
         }
     });
     label.add_controller(click);
+}
+
+fn install_copy_paste(term: &Terminal, mode: &str) {
+    let mode = mode.to_string();
+    let keys = gtk4::EventControllerKey::new();
+    keys.set_propagation_phase(gtk4::PropagationPhase::Capture);
+    keys.connect_key_pressed(move |ctl, key, _, state| {
+        let mods = state
+            & (gdk::ModifierType::CONTROL_MASK
+                | gdk::ModifierType::SHIFT_MASK
+                | gdk::ModifierType::ALT_MASK
+                | gdk::ModifierType::SUPER_MASK);
+        let ctrl = gdk::ModifierType::CONTROL_MASK;
+        let ctrl_shift = ctrl | gdk::ModifierType::SHIFT_MASK;
+        let Some(term) = ctl.widget().and_downcast::<Terminal>() else {
+            return glib::Propagation::Proceed;
+        };
+        let (copy, paste) = (key.to_lower() == gdk::Key::c, key.to_lower() == gdk::Key::v);
+        if !copy && !paste {
+            return glib::Propagation::Proceed;
+        }
+        let do_copy = |t: &Terminal| t.copy_clipboard_format(vte4::Format::Text);
+        let do_paste = |t: &Terminal| t.paste_clipboard();
+        let handled = match (mode.as_str(), mods) {
+            (_, m) if m == ctrl_shift && mode != "swap" => {
+                if copy { do_copy(&term) } else { do_paste(&term) }
+                true
+            }
+            ("smart", m) if m == ctrl => {
+                if paste {
+                    do_paste(&term);
+                    true
+                } else if term.has_selection() {
+                    do_copy(&term);
+                    true
+                } else {
+                    false
+                }
+            }
+            ("swap", m) if m == ctrl => {
+                if copy { do_copy(&term) } else { do_paste(&term) }
+                true
+            }
+            ("swap", m) if m == ctrl_shift => {
+                term.feed_child(if copy { &[0x03] } else { &[0x16] });
+                true
+            }
+            _ => false,
+        };
+        if handled { glib::Propagation::Stop } else { glib::Propagation::Proceed }
+    });
+    term.add_controller(keys);
 }
 
 fn spawn_shell(term: &Terminal, cfg: &Config) -> Rc<Cell<i32>> {

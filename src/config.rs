@@ -18,6 +18,10 @@ pub struct Config {
     /// Size in pixels of standalone/detached windows.
     pub window_width: u32,
     pub window_height: u32,
+    /// "standard": Shift-Ctrl-C/V copy/paste. "smart": Ctrl-C copies when text is
+    /// selected (else SIGINT), Ctrl-V pastes. "swap": Ctrl-C/V copy/paste and
+    /// Shift-Ctrl-C/V send ^C/^V.
+    pub copy_paste: String,
 }
 
 impl Default for Config {
@@ -31,6 +35,7 @@ impl Default for Config {
             opacity: 1.0,
             window_width: 1000,
             window_height: 600,
+            copy_paste: "standard".into(),
         }
     }
 }
@@ -52,6 +57,9 @@ impl Config {
         c.window_width = c.window_width.max(200);
         c.window_height = c.window_height.max(100);
         c.opacity = if c.opacity.is_finite() { c.opacity.clamp(0.0, 1.0) } else { 1.0 };
+        if !["standard", "smart", "swap"].contains(&c.copy_paste.as_str()) {
+            c.copy_paste = "standard".into();
+        }
         Ok(c)
     }
 
