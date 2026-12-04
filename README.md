@@ -21,7 +21,7 @@ Raw D-Bus equivalent (`toggle`, `show`, `hide`, `next-monitor` actions):
       --method org.gtk.Actions.Activate toggle [] {}
 
 Bind `annwn-toggle` to a key in GNOME Settings → Keyboard → Custom Shortcuts.
-Run `./install.sh` once to install the icon (`assets/annwn.svg`) and a desktop entry under `~/.local/share`, so GNOME shows the annwn icon. Note the desktop entry launches the binary directly; if it needs extra library paths (as with `run.sh`), use a wrapper in `Exec=`.
+Run `./install.sh` once to install the icon (`assets/annwn.svg`, a white stag with branching antlers; `assets/annwn-tree.svg` is an alternate) and a desktop entry under `~/.local/share`, so GNOME shows the annwn icon. Note the desktop entry launches the binary directly; if it needs extra library paths (as with `run.sh`), use a wrapper in `Exec=`.
 
 To start at login, add `annwn` to `~/.config/autostart/`.
 
