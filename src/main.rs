@@ -28,7 +28,10 @@ fn main() -> glib::ExitCode {
     unsafe { std::env::set_var("GDK_BACKEND", "x11") };
 
     let app = Application::builder().application_id(APP_ID).build();
-    app.connect_startup(|_| install_css());
+    app.connect_startup(|_| {
+        install_css();
+        gtk4::Window::set_default_icon_name("annwn");
+    });
     let slot: WindowSlot = Rc::new(RefCell::new(None));
 
     let toggle = gio::SimpleAction::new("toggle", None);

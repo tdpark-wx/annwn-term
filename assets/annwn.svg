@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#232640"/>
+      <stop offset="1" stop-color="#11121c"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#5df2c0" stop-opacity="0.75"/>
+      <stop offset="1" stop-color="#5df2c0" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="pot" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#4a4f73"/>
+      <stop offset="1" stop-color="#23253a"/>
+    </linearGradient>
+  </defs>
+  <rect width="128" height="128" rx="26" fill="url(#bg)"/>
+  <ellipse cx="64" cy="56" rx="46" ry="34" fill="url(#glow)"/>
+  <!-- rising mist -->
+  <path d="M50 52 C40 40 58 34 48 20" fill="none" stroke="#5df2c0" stroke-width="4" stroke-linecap="round" opacity="0.8"/>
+  <path d="M66 50 C56 36 76 30 66 14" fill="none" stroke="#8cf7d6" stroke-width="4" stroke-linecap="round" opacity="0.9"/>
+  <path d="M82 52 C72 42 90 36 80 24" fill="none" stroke="#5df2c0" stroke-width="4" stroke-linecap="round" opacity="0.7"/>
+  <!-- legs -->
+  <path d="M34 94 L28 112 L40 112 L44 98 Z" fill="#23253a"/>
+  <path d="M94 94 L100 112 L88 112 L84 98 Z" fill="#23253a"/>
+  <!-- body -->
+  <path d="M22 62 C22 98 40 106 64 106 C88 106 106 98 106 62 Z" fill="url(#pot)"/>
+  <!-- rim and glowing brew -->
+  <ellipse cx="64" cy="62" rx="44" ry="11" fill="#5a6090"/>
+  <ellipse cx="64" cy="62" rx="39" ry="8" fill="#5df2c0"/>
+  <!-- prompt on the belly -->
+  <path d="M44 78 L56 86 L44 94" fill="none" stroke="#8cf7d6" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M62 95 H80" fill="none" stroke="#8cf7d6" stroke-width="5" stroke-linecap="round"/>
+</svg>
